@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Tap Blitz</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0f0f1a;
+      color: #fff;
+      font-family: system-ui, sans-serif;
+      height: 100dvh;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #hud {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 20px;
+      background: rgba(0,0,0,0.5);
+      z-index: 10;
+      font-size: 1.1rem;
+    }
+
+    #score { font-size: 1.8rem; font-weight: 700; color: #7df; }
+    #timer { font-size: 1.4rem; font-weight: 600; }
+    #timer.urgent { color: #f66; animation: pulse 0.5s infinite alternate; }
+
+    @keyframes pulse { from { opacity: 1; } to { opacity: 0.4; } }
+
+    #arena {
+      position: fixed;
+      top: 56px; left: 0; right: 0; bottom: 0;
+    }
+
+    .dot {
+      position: absolute;
+      border-radius: 50%;
+      cursor: pointer;
+      transform: scale(0);
+      transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.2rem;
+      user-select: none;
+    }
+
+    .dot.visible { transform: scale(1); }
+    .dot.pop { transform: scale(1.5); opacity: 0; transition: transform 0.2s ease-out, opacity 0.2s ease-out; }
+
+    .burst {
+      position: absolute;
+      border-radius: 50%;
+      pointer-events: none;
+      animation: burst 0.4s ease-out forwards;
+    }
+    @keyframes burst {
+      from { transform: scale(0.5); opacity: 0.8; }
+      to   { transform: scale(2.5); opacity: 0; }
+    }
+
+    #screen {
+      position: fixed;
+      inset: 0;
+      background: rgba(10,10,20,0.92);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      z-index: 20;
+      text-align: center;
+      padding: 24px;
+    }
+
+    #screen h1 { font-size: 2.6rem; font-weight: 800; letter-spacing: -1px; }
+    #screen p  { font-size: 1rem; color: #aaa; max-width: 280px; line-height: 1.5; }
+    #screen .big { font-size: 4rem; font-weight: 900; color: #7df; }
+
+    button {
+      margin-top: 8px;
+      padding: 16px 48px;
+      border: none;
+      border-radius: 50px;
+      background: linear-gradient(135deg, #4af, #85f);
+      color: #fff;
+      font-size: 1.2rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 24px rgba(100,160,255,0.4);
+      active-scale: 0.95;
+      transition: transform 0.1s;
+    }
+    button:active { transform: scale(0.95); }
+
+    .combo {
+      position: absolute;
+      pointer-events: none;
+      font-size: 1.6rem;
+      font-weight: 800;
+      color: #ff0;
+      text-shadow: 0 0 10px #f80;
+      animation: floatUp 0.7s ease-out forwards;
+      z-index: 5;
+    }
+    @keyframes floatUp {
+      from { transform: translateY(0) scale(1); opacity: 1; }
+      to   { transform: translateY(-60px) scale(1.4); opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+
+<div id="hud">
+  <div id="score">0</div>
+  <div id="timer">30</div>
+</div>
+
+<div id="arena"></div>
+
+<div id="screen">
+  <h1>Tap Blitz</h1>
+  <p>Tap the dots as fast as you can before time runs out!</p>
+  <p style="color:#7df;font-size:0.9rem">Bigger dots = fewer points<br>Combos multiply your score</p>
+  <button id="startBtn">Play</button>
+</div>
+
+<script>
+  const arena    = document.getElementById('arena');
+  const scoreEl  = document.getElementById('score');
+  const timerEl  = document.getElementById('timer');
+  const screen   = document.getElementById('screen');
+  const startBtn = document.getElementById('startBtn');
+
+  const GAME_TIME = 30;
+  const COLORS = ['#f55','#f90','#ff0','#4f4','#4af','#84f','#f4b'];
+  const EMOJIS = ['⭐','💥','✨','🔥','💎','⚡','🎯'];
+
+  let score = 0, combo = 0, timeLeft = 0, dots = [], ticker;
+
+  function rand(min, max) { return Math.random() * (max - min) + min; }
+
+  function spawnDot() {
+    const size = Math.round(rand(44, 90));
+    const el = document.createElement('div');
+    el.className = 'dot';
+
+    const aW = arena.clientWidth  - size;
+    const aH = arena.clientHeight - size;
+    const x  = rand(0, aW);
+    const y  = rand(0, aH);
+
+    const color = COLORS[Math.floor(rand(0, COLORS.length))];
+    const pts   = Math.max(1, Math.round(10 - (size - 44) / 8));
+
+    el.style.cssText = `
+      width:${size}px; height:${size}px;
+      left:${x}px; top:${y}px;
+      background: radial-gradient(circle at 35% 35%, ${color}cc, ${color}44);
+      border: 2px solid ${color};
+      box-shadow: 0 0 12px ${color}88;
+    `;
+    el.textContent = EMOJIS[Math.floor(rand(0, EMOJIS.length))];
+
+    const lifespan = rand(1200, 2400);
+    let alive = true;
+
+    function dismiss() {
+      if (!alive) return;
+      alive = false;
+      combo = 0;
+      el.remove();
+      dots = dots.filter(d => d !== el);
+    }
+
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      if (!alive) return;
+      alive = false;
+      clearTimeout(killTimer);
+
+      combo++;
+      const multiplier = combo >= 3 ? combo : 1;
+      const gained = pts * multiplier;
+      score += gained;
+      scoreEl.textContent = score;
+
+      // burst
+      const burst = document.createElement('div');
+      burst.className = 'burst';
+      burst.style.cssText = `
+        width:${size}px; height:${size}px;
+        left:${x}px; top:${y}px;
+        background: ${color};
+        box-shadow: 0 0 30px ${color};
+      `;
+      arena.appendChild(burst);
+      setTimeout(() => burst.remove(), 450);
+
+      // combo label
+      if (combo >= 2) {
+        const label = document.createElement('div');
+        label.className = 'combo';
+        label.textContent = combo >= 3 ? `x${combo} COMBO!` : `+${gained}`;
+        label.style.cssText = `left:${x + size/2 - 40}px; top:${y}px;`;
+        arena.appendChild(label);
+        setTimeout(() => label.remove(), 750);
+      }
+
+      el.classList.add('pop');
+      setTimeout(() => el.remove(), 220);
+      dots = dots.filter(d => d !== el);
+
+      // quick spawn
+      if (Math.random() < 0.4) spawnDot();
+    });
+
+    arena.appendChild(el);
+    dots.push(el);
+    requestAnimationFrame(() => el.classList.add('visible'));
+
+    const killTimer = setTimeout(dismiss, lifespan);
+  }
+
+  function tick() {
+    timeLeft--;
+    timerEl.textContent = timeLeft;
+    timerEl.className = timeLeft <= 5 ? 'urgent' : '';
+
+    if (timeLeft <= 0) {
+      endGame();
+      return;
+    }
+
+    // Spawn 1-3 dots each second
+    const count = Math.floor(rand(1, 3.5));
+    for (let i = 0; i < count; i++) spawnDot();
+  }
+
+  function startGame() {
+    score = 0; combo = 0; timeLeft = GAME_TIME;
+    scoreEl.textContent = 0;
+    timerEl.textContent = GAME_TIME;
+    timerEl.className = '';
+    dots.forEach(d => d.remove());
+    dots = [];
+    screen.style.display = 'none';
+    spawnDot(); spawnDot();
+    ticker = setInterval(tick, 1000);
+  }
+
+  function endGame() {
+    clearInterval(ticker);
+    dots.forEach(d => d.remove());
+    dots = [];
+
+    let grade = score < 30 ? '🐢 Warm Up' : score < 80 ? '👍 Nice' : score < 150 ? '🔥 Hot' : '⚡ Blazing!';
+
+    screen.innerHTML = `
+      <h1>Time's Up!</h1>
+      <div class="big">${score}</div>
+      <p style="font-size:1.3rem">${grade}</p>
+      <button id="startBtn">Play Again</button>
+    `;
+    screen.style.display = 'flex';
+    document.getElementById('startBtn').addEventListener('click', startGame);
+  }
+
+  startBtn.addEventListener('click', startGame);
+</script>
+</body>
+</html>
